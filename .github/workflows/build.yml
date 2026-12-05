@@ -26,22 +26,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyinstaller pefile
 
-      - name: Find source and build EXE
+      - name: Extract project ZIP and locate main.py
         shell: pwsh
         run: |
-          $entry = Get-ChildItem -Path . -Filter main.py -Recurse -File |
-            Where-Object { $_.FullName -notmatch '\\(\\.git|\\.venv|venv)\\' } |
+          $zip = Get-ChildItem -Path . -Filter "*.zip" -File -Recurse |
+            Select-Object -First 1
+
+          if (-not $zip) {
+            throw "No project ZIP file found in the repository."
+          }
+
+          $extractDir = Join-Path $env:RUNNER_TEMP "project-source"
+          New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extractDir -Force
+
+          $entry = Get-ChildItem -Path $extractDir -Filter "main.py" -Recurse -File |
             Select-Object -First 1
 
           if (-not $entry) {
-            Write-Host "Could not find main.py in the repository."
-            Write-Host "Repository files:"
-            Get-ChildItem -Path . -Recurse -File | Select-Object -ExpandProperty FullName
-            throw "Upload the project source files, including src/main.py, not only the ZIP archive."
+            Write-Host "Extracted ZIP contents:"
+            Get-ChildItem -Path $extractDir -Recurse -File | Select-Object -ExpandProperty FullName
+            throw "main.py was not found inside the uploaded ZIP."
           }
 
-          Write-Host "Building from: $($entry.FullName)"
-          pyinstaller --noconfirm --clean --onefile --windowed --name AhmedMalwareAnalyzer $entry.FullName
+          "ENTRY_SCRIPT=$($entry.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Found application entry point: $($entry.FullName)"
+
+      - name: Build standalone Windows EXE
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name AhmedMalwareAnalyzer "$env:ENTRY_SCRIPT"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -50,7 +64,7 @@ jobs:
           path: dist/AhmedMalwareAnalyzer.exe
           if-no-files-found: error
 
-      - name: Create release
+      - name: Create release for version tag
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
