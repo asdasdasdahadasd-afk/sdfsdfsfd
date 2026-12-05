@@ -26,9 +26,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyinstaller pefile
 
-      - name: Build standalone EXE
+      - name: Find source and build EXE
+        shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name AhmedMalwareAnalyzer src/main.py
+          $entry = Get-ChildItem -Path . -Filter main.py -Recurse -File |
+            Where-Object { $_.FullName -notmatch '\\(\\.git|\\.venv|venv)\\' } |
+            Select-Object -First 1
+
+          if (-not $entry) {
+            Write-Host "Could not find main.py in the repository."
+            Write-Host "Repository files:"
+            Get-ChildItem -Path . -Recurse -File | Select-Object -ExpandProperty FullName
+            throw "Upload the project source files, including src/main.py, not only the ZIP archive."
+          }
+
+          Write-Host "Building from: $($entry.FullName)"
+          pyinstaller --noconfirm --clean --onefile --windowed --name AhmedMalwareAnalyzer $entry.FullName
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -44,7 +57,7 @@ jobs:
           files: dist/AhmedMalwareAnalyzer.exe
           generate_release_notes: true
 
-      - name: Publish automatic release for manual runs
+      - name: Publish release for manual runs
         if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
